@@ -1,0 +1,47 @@
+# Test stack for HDN HUB Quality Control. The environment module (hdn-qc-env) builds it for each Test ticket.
+# HDN_REPO_TESTBED: the alias of this repository on the Stack card must be "testbed".
+# No ports and no container_name: the module assigns the port of the web service itself.
+x-app: &app
+  build:
+    context: ${HDN_REPO_TESTBED}
+  environment: &app-env
+    DATABASE_URL: file:/data/test.db
+    # The test browser runs inside the stack network, so absolute links (payment return, mail) must use this address.
+    APP_URL: http://web:3000
+    AUTH_SECRET: ${AUTH_SECRET:?at least 32 characters}
+    CRON_SECRET: ${CRON_SECRET:-}
+    # No real payment gateway and no SMTP: payments use the simulation page, mail is written to files.
+    PAYMENT_SIMULATION: "true"
+  volumes:
+    - data:/data
+
+services:
+  migration:
+    <<: *app
+    command: ["npx", "prisma", "migrate", "deploy"]
+
+  seed:
+    <<: *app
+    command: ["npx", "prisma", "db", "seed"]
+    depends_on:
+      migration:
+        condition: service_completed_successfully
+
+  web:
+    <<: *app
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 300s
+    labels:
+      hdn.role: web
+
+volumes:
+  data:
